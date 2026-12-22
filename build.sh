@@ -37,13 +37,31 @@ fi
 
 # Android envsetup and lunch probe optional tools and can return nonzero internally.
 set +e
-source build/envsetup.sh || exit 1
-source "$dt/vendorsetup.sh" || exit 1
+set +o pipefail
+stage=envsetup
+trap 'echo "RS4: stopped during $stage (status $?)" >&2' EXIT
+echo "RS4: loading build/envsetup.sh"
+source build/envsetup.sh
+setup_status=$?
+for fn in lunch m; do
+    declare -F "$fn" >/dev/null || { echo "Missing $fn (envsetup status $setup_status)"; exit 1; }
+done
+if (( setup_status != 0 )); then
+    echo "RS4: envsetup returned $setup_status; lunch and m available"
+fi
+source device/itel/S666LN/vendorsetup.sh || exit 1
+stage=lunch
+echo "RS4: lunch twrp_S666LN-userdebug"
 lunch twrp_S666LN-userdebug || exit 1
-[[ "$TARGET_PRODUCT" == twrp_S666LN && -n "$ANDROID_PRODUCT_OUT" ]] || exit 1
+[[ "$TARGET_PRODUCT" == twrp_S666LN && -n "$ANDROID_PRODUCT_OUT" ]] ||
+    { echo "Invalid lunch result: $TARGET_PRODUCT / $ANDROID_PRODUCT_OUT"; exit 1; }
 out=$ANDROID_PRODUCT_OUT
+stage=vendorbootimage
+echo "RS4: building vendorbootimage in $out"
 m -j"${RS4_JOBS:-8}" vendorbootimage || exit 1
-set -e
+stage=pack
+set -eo pipefail
 avbtool=${ANDROID_HOST_OUT:-$PWD/out/host/linux-x86}/bin/avbtool
 [[ -x "$avbtool" ]] || avbtool=external/avb/avbtool.py
-python3 "$dt/pack.py" "$base" "$out/vendor_boot.img" "$avbtool"
+python3 device/itel/S666LN/pack.py "$base" "$out/vendor_boot.img" "$avbtool"
+trap - EXIT
