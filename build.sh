@@ -7,7 +7,11 @@ rev=804853ae03f48e9446a7409552f02c7a3933a445
 base=${1:-"$HOME/rs4-ofox-base.tar.gz"}
 [[ -f build/envsetup.sh && -f bootable/recovery/Android.mk && -f "$dt/BoardConfig.mk" ]] ||
     { echo "Run from the synced OrangeFox root"; exit 1; }
-python3 "$dt/pack.py" "$base"
+if [[ -d "$base" ]]; then
+    python3 "$dt/pack_evo.py" --prepare "$base"
+else
+    python3 "$dt/pack.py" "$base"
+fi
 
 # Export a pinned common tree without its X6837-specific setup hooks.
 if [[ ! -e "$common" ]]; then
@@ -31,6 +35,8 @@ if [[ ! -e "$common" ]]; then
 fi
 [[ -f "$common/.rs4-base" && $(cat "$common/.rs4-base") == "$rev" ]] ||
     { echo "Unexpected common tree: $common; refusing to overwrite"; exit 1; }
+cmp "$dt/prebuilt/fstab.mt6789" "$common/recovery/root/first_stage_ramdisk/fstab.mt6789" ||
+    { echo "Existing common tree has a different fstab"; exit 1; }
 if [[ ! -d external/gflags ]]; then
     git clone --depth=1 -b android-12.1.0_r4 https://android.googlesource.com/platform/external/gflags external/gflags
 fi
@@ -70,5 +76,11 @@ stage=pack
 set -eo pipefail
 avbtool=${ANDROID_HOST_OUT:-$PWD/out/host/linux-x86}/bin/avbtool
 [[ -x "$avbtool" ]] || avbtool=external/avb/avbtool.py
-python3 device/itel/S666LN/pack.py "$base" "$out/vendor_boot.img" "$avbtool"
+if [[ -d "$base" ]]; then
+    python3 device/itel/S666LN/pack_evo.py --from-build \
+        "$base/vendor_boot.img" "$out/vendor_boot.img" "$base/mcDrvModule.ko" \
+        "$avbtool" "$out/OrangeFox-S666LN-EvoX-28977ba33-${BASHPID}-vendor_boot.img"
+else
+    python3 device/itel/S666LN/pack.py "$base" "$out/vendor_boot.img" "$avbtool"
+fi
 trap - EXIT

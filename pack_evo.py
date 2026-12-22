@@ -113,18 +113,44 @@ def overlay(platform, recovery, module):
     return packed
 
 
+def prepare(folder):
+    evo = (folder / "vendor_boot.img").read_bytes()
+    check(digest(evo) in EVO, "Wrong Evolution X image")
+    check(digest((folder / "mcDrvModule.ko").read_bytes()) == MODULE, "Wrong Trustonic driver")
+    parts, dtb, _, _ = parse(evo)
+    fstab, = [d for n, _, d in entries(unpack(parts[1]))
+              if n == "first_stage_ramdisk/system/etc/fstab.mt6789"]
+    dest = Path(__file__).resolve().parent / "prebuilt"
+    dest.mkdir(exist_ok=True)
+    (dest / "dtb.img").write_bytes(dtb)
+    (dest / "fstab.mt6789").write_bytes(fstab)
+    print("RS4: verified Evolution X platform and Trustonic driver; prepared DTB and fstab")
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--prepare":
+        return prepare(Path(sys.argv[2]))
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--from-build", action="store_true",
+                        help="Use the local OrangeFox build instead of the pinned test image")
     for arg in ("evo", "fox", "module", "avbtool", "output"):
         parser.add_argument(arg, type=Path)
     args = parser.parse_args()
     check(not args.output.exists(), "Refusing to overwrite output")
     evo, fox, module = (p.read_bytes() for p in (args.evo, args.fox, args.module))
-    check(digest(evo) in EVO and digest(fox) == FOX, "Wrong Evolution X or OrangeFox input")
+    check(digest(evo) in EVO, "Wrong Evolution X input")
+    if args.from_build:
+        check(digest(fox) != FOX, "Stale OrangeFox test image")
+    else:
+        check(digest(fox) == FOX, "Wrong OrangeFox input")
     check(digest(module) == MODULE, "Expected Evolution X g28977ba33abb mcDrvModule.ko")
     parts, dtb, _, _ = parse(evo)
     old, old_dtb, _, _ = parse(fox)
     check(digest(parts[1]) == PLATFORM and old_dtb == dtb, "Platform or DTB mismatch")
+    if args.from_build:
+        names = {n for n, _, _ in entries(unpack(old[2]))}
+        check({"twres/ui.xml", "system/etc/fox.cfg", "init.tee.rc"} <= names,
+              "Expected an OrangeFox recovery fragment")
     recovery = overlay(parts[1], old[2], module)
     tool = ([sys.executable] if args.avbtool.suffix == ".py" else []) + [str(args.avbtool)]
     with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:

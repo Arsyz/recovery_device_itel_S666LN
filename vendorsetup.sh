@@ -2,10 +2,12 @@ export FOX_AB_DEVICE=1
 export FOX_VIRTUAL_AB_DEVICE=1
 export OF_MAINTAINER=Arsyz
 export FOX_VARIANT="RS4-6.12"
-export OF_SCREEN_H=1612
-export OF_STATUS_H=65
-export OF_STATUS_INDENT_LEFT=40
-export OF_STATUS_INDENT_RIGHT=40
+# OrangeFox uses a 1080-wide design canvas. On the 720x1612 RS4 panel,
+# 1080x2400 reproduces the working R11.3 scale (0.666667 x 0.671667).
+export OF_SCREEN_H=2400
+export OF_STATUS_H=95
+export OF_STATUS_INDENT_LEFT=48
+export OF_STATUS_INDENT_RIGHT=48
 export OF_DEFAULT_KEYMASTER_VERSION=4.1
 export OF_USE_LZ4_COMPRESSION=true
 export OF_ENABLE_LPTOOLS=1
