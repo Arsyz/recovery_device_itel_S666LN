@@ -35,6 +35,11 @@ if [[ ! -d external/gflags ]]; then
     git clone --depth=1 -b android-12.1.0_r4 https://android.googlesource.com/platform/external/gflags external/gflags
 fi
 
+# Do not inherit OUT/OUT_DIR from an interactive lunch in the caller's shell.
+# OrangeFox's envsetup treats OUT as OUT_DIR, which nests the product output twice.
+unset OUT OUT_DIR ANDROID_PRODUCT_OUT ANDROID_HOST_OUT ANDROID_BUILD_TOP \
+      TARGET_PRODUCT TARGET_DEVICE TARGET_BUILD_VARIANT TARGET_BUILD_TYPE
+
 # Android envsetup and lunch probe optional tools and can return nonzero internally.
 set +e
 set +o pipefail
@@ -56,6 +61,8 @@ lunch twrp_S666LN-userdebug || exit 1
 [[ "$TARGET_PRODUCT" == twrp_S666LN && -n "$ANDROID_PRODUCT_OUT" ]] ||
     { echo "Invalid lunch result: $TARGET_PRODUCT / $ANDROID_PRODUCT_OUT"; exit 1; }
 out=$ANDROID_PRODUCT_OUT
+[[ "$out" == "$ANDROID_BUILD_TOP/out/target/product/S666LN" ]] ||
+    { echo "Unexpected product output: $out (expected $ANDROID_BUILD_TOP/out/target/product/S666LN)"; exit 1; }
 stage=vendorbootimage
 echo "RS4: building vendorbootimage in $out"
 m -j"${RS4_JOBS:-8}" vendorbootimage || exit 1
