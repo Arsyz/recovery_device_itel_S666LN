@@ -1,5 +1,26 @@
 # OrangeFox 12.1 bring-up for itel RS4 (S666LN)
 
+## Evolution X 12.5 (2026-12-22) recovery test
+
+`pack_evo.py` is a separate offline repack for the pinned RS4 build. Use the
+Evolution X `vendor_boot.img` and `mcDrvModule.ko` from its EROFS
+`vendor_dlkm.img` (`lib/modules/`), plus the tested LOS-based OrangeFox
+image with SHA-256 prefix `eafa3387`. Requires Python 3, `lz4` (Python
+package), and AOSP avbtool.
+
+```bash
+python3 pack_evo.py vendor_boot.img OrangeFox-S666LN-21cd1ea6b-vendor_boot.img \
+    mcDrvModule.ko /path/to/avbtool.py OrangeFox-S666LN-EvoX-TEE-test.img
+```
+
+The recovery fragment overlays the platform's module dependency and recovery
+load lists. Normal boot keeps the original platform fragment. The test removes
+`--sfs-reformat` from the Trustonic service and retains ADB authentication.
+The AVB footer is unsigned. Check installed vbmeta compatibility separately.
+Runtime module loading, SELinux enforcing, decryption and ADB remain unverified.
+
+## Original LineageOS build
+
 Run in a fresh shell after syncing OrangeFox 12.1, with the original
 `~/rs4-ofox-base.tar.gz` from the LOS 24 beta2 common kernel build `21cd1ea6b`.
 
