@@ -8,9 +8,16 @@ matching Evolution X `vendor_boot.img` and `mcDrvModule.ko` in one directory.
 
 ```bash
 cd ~/ofox
+python3 device/itel/S666LN/prepare_server.py
 set -o pipefail
 bash device/itel/S666LN/build.sh "$HOME/rs4-evo-ofox" 2>&1 | tee ~/build-ofox-evo.log
 ```
+
+The helper edits the local build envsetup and OrangeFox vendor scripts in
+this dedicated checkout. It isolates temporary build files under
+`~/.rs4-fox-build` and skips the upstream reference image repack. Run it
+before sourcing envsetup. Do not share the environment dump or run two
+builds concurrently under one account.
 
 The directory argument selects Evolution X. The build verifies the inputs,
 prepares the DTB and fstab, compiles OrangeFox and packs the recovery fragment

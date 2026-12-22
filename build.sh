@@ -8,7 +8,9 @@ base=${1:-"$HOME/rs4-ofox-base.tar.gz"}
 [[ -f build/envsetup.sh && -f bootable/recovery/Android.mk && -f "$dt/BoardConfig.mk" ]] ||
     { echo "Run from the synced OrangeFox root"; exit 1; }
 if [[ -d "$base" ]]; then
-    python3 "$dt/pack_evo.py" --prepare "$base"
+    # envsetup may prepend AOSP's Python, which lacks the user's lz4 module.
+    rs4_python=$(type -P python3)
+    "$rs4_python" "$dt/pack_evo.py" --prepare "$base"
 else
     python3 "$dt/pack.py" "$base"
 fi
@@ -77,7 +79,7 @@ set -eo pipefail
 avbtool=${ANDROID_HOST_OUT:-$PWD/out/host/linux-x86}/bin/avbtool
 [[ -x "$avbtool" ]] || avbtool=external/avb/avbtool.py
 if [[ -d "$base" ]]; then
-    python3 device/itel/S666LN/pack_evo.py --from-build \
+    "$rs4_python" device/itel/S666LN/pack_evo.py --from-build \
         "$base/vendor_boot.img" "$out/vendor_boot.img" "$base/mcDrvModule.ko" \
         "$avbtool" "$out/OrangeFox-S666LN-EvoX-28977ba33-${BASHPID}-vendor_boot.img"
 else
