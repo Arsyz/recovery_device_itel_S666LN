@@ -8,3 +8,6 @@ BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_KERNEL_PAGESIZE := 4096
 BOARD_BOOTCONFIG :=
 TW_BRIGHTNESS_PATH := /sys/class/leds/lcd-backlight/brightness
+# S666LN lcd-backlight exposes an 8-bit LED class interface.
+TW_MAX_BRIGHTNESS := 255
+TW_DEFAULT_BRIGHTNESS := 102
