@@ -15,6 +15,10 @@ python3 pack_evo.py vendor_boot.img RAW-DO-NOT-FLASH-vendor_boot.img \
     /path/to/avbtool.py OrangeFox.img --module mcDrvModule.ko
 ```
 
+Recovery cannot show the ADB authorization prompt. Add `--adb-key adbkey.pub` to
+authorize one computer. That gives it root ADB in recovery, so do not publish
+an image packed with a personal key.
+
 The packer needs the Python `lz4` package. It keeps the ROM's platform
 fragment and DTB, rejects ROMs that are not on kernel 6.12, rejects a Trustonic
 driver from another kernel, and requires authenticated ADB.

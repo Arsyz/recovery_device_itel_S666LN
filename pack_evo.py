@@ -1,5 +1,6 @@
 """Combine an RS4 kernel 6.12 ROM vendor_boot with a built OrangeFox recovery."""
 import argparse
+import base64
 import hashlib
 from pathlib import Path
 import re
@@ -16,6 +17,7 @@ BLOCK = 8 << 20
 DEP = "lib/modules/modules.dep"
 LOAD = "lib/modules/modules.load.recovery"
 DRIVER = "lib/modules/mcDrvModule.ko"
+ADB_KEYS = "adb_keys"
 
 
 def digest(data):
@@ -84,7 +86,17 @@ def platform_files(platform):
     return files, magic
 
 
-def overlay(platform, recovery, module):
+def adb_key(path):
+    """Read one ADB public key, refusing private keys and anything else."""
+    line = path.read_text().strip()
+    check("PRIVATE" not in line and len(line.splitlines()) == 1, "Expected an adbkey.pub file")
+    blob = base64.b64decode(line.split()[0], validate=True)
+    check(len(blob) == 524 and blob[:4] == struct.pack("<I", 64), "Not an ADB RSA-2048 key")
+    # The trailing comment holds the computer and user name. ADB does not need it.
+    return line.split()[0].encode() + b" rs4\n"
+
+
+def overlay(platform, recovery, module, key=None):
     files, magic = platform_files(platform)
     check(LOAD in files and DEP in files, "Unexpected platform module layout")
     archive = unpack(recovery)
@@ -93,17 +105,22 @@ def overlay(platform, recovery, module):
     check(b"ro.adb.secure=1" in props, "ADB security mismatch")
     check(b"ro.build.version.security_patch=2099-12-31" in props,
           "Recovery patch level is older than the ROM")
+    extra = {}
     if DRIVER in files:
         check(b"mcDrvModule.ko" in files[LOAD].split(), "Trustonic driver is not loaded")
+    else:
+        check(module, "This ROM needs mcDrvModule.ko from its vendor_dlkm")
+        check(vermagic(module) == magic, "Trustonic driver is from another kernel")
+        extra = {
+            DRIVER: module,
+            DEP: files[DEP].rstrip(b"\n") + b"\n/lib/modules/mcDrvModule.ko:\n",
+            LOAD: files[LOAD].rstrip(b"\n") + b"\nmcDrvModule.ko\n",
+        }
+    if key:
+        extra[ADB_KEYS] = key
+    if not extra:
         return recovery
-    check(module, "This ROM needs mcDrvModule.ko from its vendor_dlkm")
-    check(vermagic(module) == magic, "Trustonic driver is from another kernel")
-    extra = {
-        DRIVER: module,
-        DEP: files[DEP].rstrip(b"\n") + b"\n/lib/modules/mcDrvModule.ko:\n",
-        LOAD: files[LOAD].rstrip(b"\n") + b"\nmcDrvModule.ko\n",
-    }
-    check(not set(extra) & set(original), "Conflicting recovery module files")
+    check(not set(extra) & set(original), "Recovery already contains a file to add")
     listing, sums = "ramdisk-files.txt", "ramdisk-files.sha256sum"
     new = dict(extra)
     if listing in original:
@@ -151,6 +168,7 @@ def main():
     parser.add_argument("avbtool", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--module", type=Path, help="mcDrvModule.ko from the ROM vendor_dlkm")
+    parser.add_argument("--adb-key", type=Path, help="adbkey.pub of the computer to authorize")
     args = parser.parse_args()
     check(not args.output.exists(), "Refusing to overwrite output")
     rom, fox = args.rom.read_bytes(), args.fox.read_bytes()
@@ -160,7 +178,8 @@ def main():
     names = {n for n, _, _ in entries(unpack(old[2]))}
     check({"twres/ui.xml", "system/etc/fox.cfg", "init.tee.rc"} <= names,
           "Expected an OrangeFox recovery fragment")
-    recovery = overlay(parts[1], old[2], module)
+    recovery = overlay(parts[1], old[2], module,
+                       adb_key(args.adb_key) if args.adb_key else None)
     tool = ([sys.executable] if args.avbtool.suffix == ".py" else []) + [str(args.avbtool)]
     with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
         path = Path(tmp) / "vendor_boot.img"
