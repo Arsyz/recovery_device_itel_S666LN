@@ -18,34 +18,22 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
-      - name: Free disk space and add swap
+      - name: Free disk space
         run: |
+          df -h
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache /usr/share/swift /usr/local/share/powershell /usr/local/share/boost
+            /opt/hostedtoolcache /usr/share/swift /usr/local/share/powershell /usr/local/share/boost \
+            /usr/local/share/chromium /usr/local/julia* /usr/local/aws* /usr/share/miniconda \
+            /usr/lib/google-cloud-sdk /usr/local/lib/node_modules /home/linuxbrew \
+            /opt/az /opt/microsoft /opt/google /usr/lib/firefox
           sudo docker image prune -af >/dev/null || true
           sudo swapoff -a
-          big=/
-          if mountpoint -q /mnt; then
-            sudo rm -f /mnt/swapfile
-            root=$(df --output=avail / | tail -1); mnt=$(df --output=avail /mnt | tail -1)
-            if [ "$mnt" -gt "$root" ]; then big=/mnt; fi
-          fi
-          sudo mkdir -p "${big%/}/fox"
-          sudo chown "$USER" "${big%/}/fox"
-          echo "FOX=${big%/}/fox/src" >> "$GITHUB_ENV"
-          # Put swap on the disk that does not hold the sources, when there is one.
-          swap=/swap.rs4
-          if [ "$big" = / ] && mountpoint -q /mnt; then swap=/mnt/swap.rs4; fi
-          sudo fallocate -l 12G "$swap"
-          sudo chmod 600 "$swap"
-          sudo mkswap "$swap"
-          sudo swapon "$swap"
-          df -h; free -h; nproc
+          sudo rm -f /mnt/swapfile /swapfile
 
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache cpio curl flex g++-multilib \
+          sudo apt-get install -y bc bison btrfs-progs build-essential ccache cpio curl flex g++-multilib \
             gcc-multilib git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
             lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev \
             libssl-dev libxml2 libxml2-utils lzop openjdk-11-jdk patchelf pngcrush python3 \
@@ -58,6 +46,33 @@ jobs:
           git config --global user.email build@localhost
           git config --global color.ui false
 
+      - name: Create compressed build disk and swap
+        run: |
+          sudo apt-get clean
+          swap=/swap.rs4
+          if mountpoint -q /mnt; then swap=/mnt/swap.rs4; fi
+          sudo fallocate -l 10G "$swap"
+          sudo chmod 600 "$swap"
+          sudo mkswap "$swap"
+          sudo swapon "$swap"
+          # Leave free space outside the images so the runner can always write its log.
+          loops=()
+          add() {
+            local size=$(( $(df --output=avail -BG "$1" | tail -1 | tr -dc 0-9) - $2 ))
+            if [ "$size" -lt 5 ]; then return 0; fi
+            sudo fallocate -l "${size}G" "$3"
+            loops+=("$(sudo losetup --find --show "$3")")
+            echo "::notice::$3 ${size}G"
+          }
+          add / 6 /fox.img
+          if mountpoint -q /mnt; then add /mnt 1 /mnt/fox.img; fi
+          sudo mkfs.btrfs -q -f -d single -m single "${loops[@]}"
+          sudo mkdir -p /fox
+          sudo mount -o compress-force=zstd:3,noatime,discard=async "${loops[0]}" /fox
+          sudo chown "$USER" /fox
+          echo "FOX=/fox/src" >> "$GITHUB_ENV"
+          df -h / /fox; free -h; nproc
+
       - name: Sync OrangeFox 12.1
         run: |
           git clone --depth=1 https://gitlab.com/OrangeFox/sync.git "$HOME/sync"
@@ -65,7 +80,7 @@ jobs:
           bash ./orangefox_sync.sh --branch 12.1 --path "$FOX" </dev/null
           test -f "$FOX/bootable/recovery/Android.mk"
           test -f "$FOX/vendor/recovery/OrangeFox_A12.sh"
-          df -h
+          echo "::notice::after sync: $(df -h --output=size,used,avail /fox | tail -1)"
 
       - uses: actions/checkout@v4
         with:
@@ -83,7 +98,7 @@ jobs:
       - name: Collect
         if: always()
         run: |
-          df -h
+          echo "::notice::after build: $(df -h --output=size,used,avail /fox | tail -1)"
           mkdir -p "$HOME/result"
           cp "$HOME/build.log" "$HOME/result/" || true
           cp "$FOX/out/error.log" "$HOME/result/" || true
