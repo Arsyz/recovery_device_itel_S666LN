@@ -1,7 +1,8 @@
-"""Build an offline RS4 recovery test image from the December 22 Evolution X build."""
+"""Combine an RS4 kernel 6.12 ROM vendor_boot with a built OrangeFox recovery."""
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -10,13 +11,7 @@ import tempfile
 import lz4.block
 from pack import LZ4, SIZE, check, combine, parse
 
-PLATFORM = "d39a8d37a68a38deb34133e0acd618a2a93417c5e2057aec35e2253ddd5a89ab"
-MODULE = "1a954a5e166ba2a188ef36d916c9f0e465960d8d5614537fbf3469ae2ab4e164"
-FOX = "eafa3387ac82a23a8a83ae77a308bb85c9b10e13556796248fab2af521f63482"
-EVO = {
-    "1746dfae973ca9022847d8089aa70457355f3b87f976af31992531c361b04cb9",
-    "3d717d18657d817ab53bc79b74dd64da218941dccf3a57b5067f62df9863248b",
-}
+KERNEL = b"6.12."
 BLOCK = 8 << 20
 DEP = "lib/modules/modules.dep"
 LOAD = "lib/modules/modules.load.recovery"
@@ -73,89 +68,103 @@ def add_file(name, data, ino):
     return header + bytes(-len(header) % 4) + data + bytes(-len(data) % 4)
 
 
+def vermagic(module):
+    found = re.search(rb"vermagic=([^\0]+)", module)
+    check(found, "Kernel module without vermagic")
+    return found[1]
+
+
+def platform_files(platform):
+    """Return the platform files after checking that every module is one 6.12 build."""
+    files = {n: d for n, _, d in entries(unpack(platform))}
+    magics = {vermagic(d) for n, d in files.items() if n.endswith(".ko")}
+    check(len(magics) == 1, "Expected one kernel release in the platform fragment")
+    magic, = magics
+    check(magic.startswith(KERNEL), f"Not a kernel 6.12 ROM: {magic.decode()}")
+    return files, magic
+
+
 def overlay(platform, recovery, module):
-    files = {n: d for n, _, d in entries(unpack(platform)) if n in (LOAD, DEP, DRIVER)}
-    check(set(files) == {LOAD, DEP}, "Unexpected platform module layout")
-    files[DRIVER] = module
-    files[DEP] = files[DEP].rstrip(b"\n") + b"\n/lib/modules/mcDrvModule.ko:\n"
-    files[LOAD] = files[LOAD].rstrip(b"\n") + b"\nmcDrvModule.ko\n"
-    extra = (DRIVER, DEP, LOAD)
+    files, magic = platform_files(platform)
+    check(LOAD in files and DEP in files, "Unexpected platform module layout")
     archive = unpack(recovery)
+    original = {n: d for n, _, d in entries(archive)}
+    props = original["prop.default"].splitlines()
+    check(b"ro.adb.secure=1" in props, "ADB security mismatch")
+    check(b"ro.build.version.security_patch=2099-12-31" in props,
+          "Recovery patch level is older than the ROM")
+    if DRIVER in files:
+        check(b"mcDrvModule.ko" in files[LOAD].split(), "Trustonic driver is not loaded")
+        return recovery
+    check(module, "This ROM needs mcDrvModule.ko from its vendor_dlkm")
+    check(vermagic(module) == magic, "Trustonic driver is from another kernel")
+    extra = {
+        DRIVER: module,
+        DEP: files[DEP].rstrip(b"\n") + b"\n/lib/modules/mcDrvModule.ko:\n",
+        LOAD: files[LOAD].rstrip(b"\n") + b"\nmcDrvModule.ko\n",
+    }
+    check(not set(extra) & set(original), "Conflicting recovery module files")
     listing, sums = "ramdisk-files.txt", "ramdisk-files.sha256sum"
-    original = {n: d for n, _, d in entries(archive) if n in (listing, sums, "init.tee.rc")}
-    files["init.tee.rc"] = original["init.tee.rc"].replace(b" --sfs-reformat ", b" ")
-    files[listing] = original[listing].rstrip(b"\n") + b"\n" + b"".join(
-        n.encode() + b"\n" for n in extra)
-    checksums = original[sums].splitlines()
-    for n in ("init.tee.rc", listing):
-        suffix = b"  ./" + n.encode()
-        check(sum(line.endswith(suffix) for line in checksums) == 1, "Missing hash entry")
-        checksums = [line for line in checksums if not line.endswith(suffix)]
-    checksums.extend(f"{digest(d)}  ./{n}".encode() for n, d in files.items())
-    files[sums] = b"\n".join(checksums) + b"\n"
+    new = dict(extra)
+    if listing in original:
+        new[listing] = original[listing].rstrip(b"\n") + b"\n" + b"".join(
+            n.encode() + b"\n" for n in extra)
+    if sums in original:
+        lines = [x for x in original[sums].splitlines()
+                 if not x.endswith(b"  ./" + listing.encode())]
+        lines.extend(f"{digest(d)}  ./{n}".encode() for n, d in new.items())
+        new[sums] = b"\n".join(lines) + b"\n"
     raw = bytearray()
     for name, header, data in entries(archive):
-        check(name not in extra, "Conflicting recovery module files")
-        if name in files:
-            data = files[name]
+        if name in new:
+            data = new[name]
             header = header[:54] + b"%08x" % len(data) + header[62:]
         if name == "TRAILER!!!":
-            for i, path in enumerate(extra):
-                raw.extend(add_file(path, files[path], 0x70000000+i))
+            for i, (path, body) in enumerate(extra.items()):
+                raw.extend(add_file(path, body, 0x70000000+i))
         raw.extend(header)
         raw.extend(data)
         raw.extend(bytes(-len(data) % 4))
     raw.extend(bytes(-len(raw) % 512))
     packed = compress(raw)
-    actual = {n: d for n, _, d in entries(unpack(packed)) if n in files or n == "prop.default"}
-    check(b"ro.adb.secure=1" in actual.pop("prop.default").splitlines(), "ADB security mismatch")
-    check(actual == files and b"--sfs-reformat" not in actual["init.tee.rc"], "Overlay mismatch")
+    actual = {n: d for n, _, d in entries(unpack(packed))}
+    check(actual == {**original, **new}, "Overlay mismatch")
     return packed
 
 
 def prepare(folder):
-    evo = (folder / "vendor_boot.img").read_bytes()
-    check(digest(evo) in EVO, "Wrong Evolution X image")
-    check(digest((folder / "mcDrvModule.ko").read_bytes()) == MODULE, "Wrong Trustonic driver")
-    parts, dtb, _, _ = parse(evo)
-    fstab, = [d for n, _, d in entries(unpack(parts[1]))
-              if n == "first_stage_ramdisk/system/etc/fstab.mt6789"]
+    parts, dtb, _, _ = parse((folder / "vendor_boot.img").read_bytes())
+    files, magic = platform_files(parts[1])
     dest = Path(__file__).resolve().parent / "prebuilt"
     dest.mkdir(exist_ok=True)
     (dest / "dtb.img").write_bytes(dtb)
-    (dest / "fstab.mt6789").write_bytes(fstab)
-    print("RS4: verified Evolution X platform and Trustonic driver; prepared DTB and fstab")
+    (dest / "fstab.mt6789").write_bytes(files["first_stage_ramdisk/system/etc/fstab.mt6789"])
+    print("RS4: prepared DTB and fstab for", magic.decode())
 
 
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--prepare":
         return prepare(Path(sys.argv[2]))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--from-build", action="store_true",
-                        help="Use the local OrangeFox build instead of the pinned test image")
-    for arg in ("evo", "fox", "module", "avbtool", "output"):
-        parser.add_argument(arg, type=Path)
+    parser.add_argument("rom", type=Path, help="vendor_boot.img of the installed ROM")
+    parser.add_argument("fox", type=Path, help="raw vendor_boot.img from the OrangeFox build")
+    parser.add_argument("avbtool", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--module", type=Path, help="mcDrvModule.ko from the ROM vendor_dlkm")
     args = parser.parse_args()
     check(not args.output.exists(), "Refusing to overwrite output")
-    evo, fox, module = (p.read_bytes() for p in (args.evo, args.fox, args.module))
-    check(digest(evo) in EVO, "Wrong Evolution X input")
-    if args.from_build:
-        check(digest(fox) != FOX, "Stale OrangeFox test image")
-    else:
-        check(digest(fox) == FOX, "Wrong OrangeFox input")
-    check(digest(module) == MODULE, "Expected Evolution X g28977ba33abb mcDrvModule.ko")
-    parts, dtb, _, _ = parse(evo)
-    old, old_dtb, _, _ = parse(fox)
-    check(digest(parts[1]) == PLATFORM and old_dtb == dtb, "Platform or DTB mismatch")
-    if args.from_build:
-        names = {n for n, _, _ in entries(unpack(old[2]))}
-        check({"twres/ui.xml", "system/etc/fox.cfg", "init.tee.rc"} <= names,
-              "Expected an OrangeFox recovery fragment")
+    rom, fox = args.rom.read_bytes(), args.fox.read_bytes()
+    module = args.module.read_bytes() if args.module else None
+    parts, dtb, _, _ = parse(rom)
+    old, _, _, _ = parse(fox)
+    names = {n for n, _, _ in entries(unpack(old[2]))}
+    check({"twres/ui.xml", "system/etc/fox.cfg", "init.tee.rc"} <= names,
+          "Expected an OrangeFox recovery fragment")
     recovery = overlay(parts[1], old[2], module)
     tool = ([sys.executable] if args.avbtool.suffix == ".py" else []) + [str(args.avbtool)]
     with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
         path = Path(tmp) / "vendor_boot.img"
-        path.write_bytes(combine(evo, recovery))
+        path.write_bytes(combine(rom, recovery))
         subprocess.run(tool + ["add_hash_footer", "--image", str(path), "--partition_name",
                        "vendor_boot", "--partition_size", str(SIZE), "--hash_algorithm", "sha256",
                        "--salt", digest(path.read_bytes())], check=True)

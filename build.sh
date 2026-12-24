@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Run from the root of a synced OrangeFox 12.1 checkout.
+# Usage: build.sh [ROM input directory | LOS archive | --recovery-only]
 set -eo pipefail
 dt=device/itel/S666LN
 common=device/transsion/mt6789-common
 rev=804853ae03f48e9446a7409552f02c7a3933a445
+mark=$rev-patchlevel
 base=${1:-"$HOME/rs4-ofox-base.tar.gz"}
 [[ -f build/envsetup.sh && -f bootable/recovery/Android.mk && -f "$dt/BoardConfig.mk" ]] ||
     { echo "Run from the synced OrangeFox root"; exit 1; }
-if [[ -d "$base" ]]; then
+if [[ "$base" == --recovery-only ]]; then
+    echo "RS4: building the recovery fragment with the committed DTB and fstab"
+elif [[ -d "$base" ]]; then
     # envsetup may prepend AOSP's Python, which lacks the user's lz4 module.
     rs4_python=$(type -P python3)
     "$rs4_python" "$dt/pack_evo.py" --prepare "$base"
@@ -26,16 +30,17 @@ if [[ ! -e "$common" ]]; then
     mkdir "$tmp/tree"
     git -C "$tmp/src" archive "$rev" common.mk BoardConfigCommon.mk bootctrl mtk_plpath_utils recovery system.prop |
         tar -xf - -C "$tmp/tree"
-    # Retain the build system's real patch levels and version.
-    sed -i '/^# Hack$/,/^$/d; /^ALLOW_MISSING_DEPENDENCIES/d' "$tmp/tree/BoardConfigCommon.mk"
+    # Keep the common tree's version and patch level overrides. Trustonic KeyMint
+    # can reject keys from a newer ROM when recovery reports Android 12 / 2022-04.
+    sed -i '/^ALLOW_MISSING_DEPENDENCIES/d' "$tmp/tree/BoardConfigCommon.mk"
     sed -i '/^\/dev\/block\/by-name\/tranfs/d' "$tmp/tree/recovery/root/system/etc/recovery.fstab"
     cp "$dt/prebuilt/fstab.mt6789" "$tmp/tree/recovery/root/first_stage_ramdisk/"
-    echo "$rev" > "$tmp/tree/.rs4-base"
+    echo "$mark" > "$tmp/tree/.rs4-base"
     mv -T "$tmp/tree" "$common"
     rm -rf -- "$rs4_tmp"
     trap - EXIT
 fi
-[[ -f "$common/.rs4-base" && $(cat "$common/.rs4-base") == "$rev" ]] ||
+[[ -f "$common/.rs4-base" && $(cat "$common/.rs4-base") == "$mark" ]] ||
     { echo "Unexpected common tree: $common; refusing to overwrite"; exit 1; }
 cmp "$dt/prebuilt/fstab.mt6789" "$common/recovery/root/first_stage_ramdisk/fstab.mt6789" ||
     { echo "Existing common tree has a different fstab"; exit 1; }
@@ -78,10 +83,15 @@ stage=pack
 set -eo pipefail
 avbtool=${ANDROID_HOST_OUT:-$PWD/out/host/linux-x86}/bin/avbtool
 [[ -x "$avbtool" ]] || avbtool=external/avb/avbtool.py
-if [[ -d "$base" ]]; then
-    "$rs4_python" device/itel/S666LN/pack_evo.py --from-build \
-        "$base/vendor_boot.img" "$out/vendor_boot.img" "$base/mcDrvModule.ko" \
-        "$avbtool" "$out/OrangeFox-S666LN-EvoX-28977ba33-${BASHPID}-vendor_boot.img"
+if [[ "$base" == --recovery-only ]]; then
+    echo "RS4: raw recovery input, do not flash: $out/vendor_boot.img"
+    sha256sum "$out/vendor_boot.img"
+elif [[ -d "$base" ]]; then
+    module=()
+    [[ ! -f "$base/mcDrvModule.ko" ]] || module=(--module "$base/mcDrvModule.ko")
+    "$rs4_python" device/itel/S666LN/pack_evo.py \
+        "$base/vendor_boot.img" "$out/vendor_boot.img" "$avbtool" \
+        "$out/OrangeFox-S666LN-6.12-${BASHPID}-vendor_boot.img" "${module[@]}"
 else
     python3 device/itel/S666LN/pack.py "$base" "$out/vendor_boot.img" "$avbtool"
 fi

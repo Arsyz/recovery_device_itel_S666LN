@@ -1,51 +1,39 @@
 # OrangeFox 12.1 bring-up for itel RS4 (S666LN)
 
-## Evolution X 12.5 (2026-12-22) recovery test
+## Kernel 6.12 ROMs
 
-For a fresh build, use a clean OrangeFox 12.1 checkout with this branch
-at `device/itel/S666LN`. Install the Python `lz4` package and place the
-matching Evolution X `vendor_boot.img` and `mcDrvModule.ko` in one directory.
+GitHub Actions (`.github/workflows/ofox.yml`) builds the recovery fragment on
+every push to `fox_12.1` and uploads it as `ofox-raw`. That image is an input
+for packing. Do not flash it or an installer ZIP: neither contains the modules
+of the installed ROM.
+
+Combine it with the `vendor_boot.img` of the exact ROM build that is installed,
+and `mcDrvModule.ko` from the same ROM's `vendor_dlkm` (`lib/modules/`):
 
 ```bash
-cd ~/ofox
+python3 pack_evo.py vendor_boot.img RAW-DO-NOT-FLASH-vendor_boot.img \
+    /path/to/avbtool.py OrangeFox.img --module mcDrvModule.ko
+```
+
+The packer needs the Python `lz4` package. It keeps the ROM's platform
+fragment and DTB, rejects ROMs that are not on kernel 6.12, rejects a Trustonic
+driver from another kernel, and requires authenticated ADB.
+
+To compile and pack on a server, put both files in one directory:
+
+```bash
 python3 device/itel/S666LN/prepare_server.py
-set -o pipefail
-bash device/itel/S666LN/build.sh "$HOME/rs4-evo-ofox" 2>&1 | tee ~/build-ofox-evo.log
+bash device/itel/S666LN/build.sh "$HOME/rs4-ofox-input"
 ```
 
-The helper edits the local build envsetup and OrangeFox vendor scripts in
-this dedicated checkout. It isolates temporary build files under
-`~/.rs4-fox-build` and skips the upstream reference image repack. Run it
-before sourcing envsetup. Do not share the environment dump or run two
-builds concurrently under one account.
+Recovery reports version 99.87.36 and patch level 2099-12-31, as OrangeFox
+R11.3 did when it decrypted this phone. Keep a backup before the first
+decryption test, since KeyMint may upgrade keys to that patch level.
 
-The directory argument selects Evolution X. The build verifies the inputs,
-prepares the DTB and fstab, compiles OrangeFox and packs the recovery fragment
-automatically. The last SHA-256 line identifies the output. The installer ZIP
-and raw `vendor_boot.img` do not include the final overlay.
+The panel is 720x1612. `OF_SCREEN_H=2400` uses the 1080-wide theme canvas;
+expect `Scaling theme width 0.666667x and height 0.671667x` in recovery.log.
 
-The panel is 720x1612. `OF_SCREEN_H=2400` uses the 1080-wide theme canvas.
-Check `Scaling theme` in the recovery log for the R11.3 reference values
-of 0.666667 horizontally and 0.671667 vertically.
-
-### Offline reproduction with the original recovery fragment
-
-`pack_evo.py` is a separate offline repack for the pinned RS4 build. Use the
-Evolution X `vendor_boot.img` and `mcDrvModule.ko` from its EROFS
-`vendor_dlkm.img` (`lib/modules/`), plus the tested LOS-based OrangeFox
-image with SHA-256 prefix `eafa3387`. Requires Python 3, `lz4` (Python
-package), and AOSP avbtool.
-
-```bash
-python3 pack_evo.py vendor_boot.img OrangeFox-S666LN-21cd1ea6b-vendor_boot.img \
-    mcDrvModule.ko /path/to/avbtool.py OrangeFox-S666LN-EvoX-TEE-test.img
-```
-
-The recovery fragment overlays the platform's module dependency and recovery
-load lists. Normal boot keeps the original platform fragment. The test removes
-`--sfs-reformat` from the Trustonic service and retains ADB authentication.
-The AVB footer is unsigned. Check installed vbmeta compatibility separately.
-Runtime module loading, SELinux enforcing, decryption and ADB remain unverified.
+The AVB footer is unsigned and the installed vbmeta is not updated.
 
 ## Original LineageOS build
 
