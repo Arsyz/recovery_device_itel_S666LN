@@ -3,7 +3,7 @@ name: OrangeFox recovery
 on:
   push:
     branches: [fox_12.1]
-    paths-ignore: ['README.md', 'pack.py', 'pack_evo.py']
+    paths-ignore: ['README.md', 'pack.py', 'pack_evo.py', 'make_zip.py', 'installer.sh']
   workflow_dispatch:
 
 permissions:

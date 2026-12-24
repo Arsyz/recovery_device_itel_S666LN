@@ -23,6 +23,18 @@ The packer needs the Python `lz4` package. It keeps the ROM's platform
 fragment and DTB, rejects ROMs that are not on kernel 6.12, rejects a Trustonic
 driver from another kernel, and requires authenticated ADB.
 
+To make a ZIP that can be shared, run:
+
+```bash
+python3 make_zip.py RAW-DO-NOT-FLASH-vendor_boot.img OrangeFox.zip
+```
+
+The ZIP reads the installed `vendor_boot` of the active slot, replaces only its
+recovery fragment and adds the Trustonic driver of that ROM. It stops without
+writing on other devices, other kernels, or an unknown layout. After installing
+a ROM, reboot before flashing the ZIP so the active slot is the new one. A ROM
+update replaces OrangeFox, so flash the ZIP again afterwards.
+
 To compile and pack on a server, put both files in one directory:
 
 ```bash
