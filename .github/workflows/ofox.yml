@@ -91,6 +91,8 @@ jobs:
           mkdir -p "$FOX/device/itel"
           cp -a dt "$FOX/device/itel/S666LN"
           cd "$FOX"
+          git -C vendor/recovery log -1 --format="vendor/recovery %h %cd"
+          git -C bootable/recovery log -1 --format="bootable/recovery %h %cd"
           python3 device/itel/S666LN/prepare_server.py
           set -o pipefail
           RS4_JOBS=$(nproc) bash device/itel/S666LN/build.sh --recovery-only 2>&1 | tee "$HOME/build.log"

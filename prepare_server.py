@@ -7,7 +7,8 @@ import tempfile
 
 def prepare(root, work):
     env = (root / "build/envsetup.sh").resolve(strict=True)
-    vendor = root / "vendor/recovery/OrangeFox_A12.sh"
+    # Newer vendor trees make this a link to OrangeFox_vendor.sh.
+    vendor = (root / "vendor/recovery/OrangeFox_A12.sh").resolve(strict=True)
     if not re.fullmatch(r"/[a-zA-Z0-9_./-]+", str(work)):
         raise ValueError("Use an absolute scratch path without shell metacharacters")
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -24,12 +25,13 @@ def prepare(root, work):
             for name in ("fox_build_000tmp.txt", "Fox_000_tmp", "VBOOT_stuff",
                          "fox_build_tmp", "oFox00.tmp", "fox_zip_tmp"):
                 text = text.replace("/tmp/" + name, f"{work}/{name}")
-            call = "process_reference_vendor_boot_image $INSTALLED_RECOVERYIMAGE_TARGET"
             marker = ": # S666LN: pack the platform fragment after compilation"
-            if text.count(call) == 1:
-                text = text.replace(call, marker)
-            if text.count(marker) != 1 or call in text:
-                raise ValueError("Unexpected OrangeFox vendor_boot packaging hook")
+            if marker not in text:
+                text, count = re.subn(r"(?m)^(\s*)process_reference_vendor_boot_image\s+"
+                                      r"\$INSTALLED_RECOVERYIMAGE_TARGET\s*$",
+                                      lambda m: m[1] + marker, text)
+                if count != 1:
+                    raise ValueError("Unexpected OrangeFox vendor_boot packaging hook")
         with tempfile.NamedTemporaryFile(mode="w", suffix=".sh") as check:
             check.write(text)
             check.flush()
