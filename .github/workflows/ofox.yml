@@ -3,7 +3,7 @@ name: OrangeFox recovery
 on:
   push:
     branches: [fox_12.1]
-    paths-ignore: ['README.md', 'pack.py', 'pack_evo.py', 'make_zip.py', 'installer.sh']
+    paths-ignore: ['README.md', 'pack.py', 'pack_evo.py', 'make_zip.py']
   workflow_dispatch:
 
 permissions:
@@ -106,6 +106,7 @@ jobs:
           cp "$FOX/out/error.log" "$HOME/result/" || true
           cp "$FOX/out/target/product/S666LN/vendor_boot.img" \
             "$HOME/result/RAW-DO-NOT-FLASH-vendor_boot.img" || true
+          cp "$FOX"/out/target/product/S666LN/OrangeFox-R12.0-S666LN-k6.12-*.zip "$HOME/result/" || true
 
       - uses: actions/upload-artifact@v4
         if: always()

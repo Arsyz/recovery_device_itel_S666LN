@@ -1,0 +1,39 @@
+#!/system/bin/sh
+# rs4-torch on|off. The strobe driver is only in vendor_dlkm, so load it from
+# the installed ROM the first time the light is used.
+node=/sys/class/flashlight_core/flashlight/flashlight_torch
+if [ ! -e $node ] && [ "$1" = on ]; then
+    dir=
+    for d in /vendor_dlkm/lib/modules /vendor/lib/modules; do
+        [ -n "$dir" ] || { [ -s $d/flashlight.ko ] && dir=$d; }
+    done
+    if [ -z "$dir" ]; then
+        mnt=/dev/rs4-dlkm
+        mkdir -p $mnt
+        for t in erofs ext4; do
+            [ -n "$dir" ] || { mount -t $t -o ro "/dev/block/mapper/vendor_dlkm$(getprop ro.boot.slot_suffix)" $mnt 2>/dev/null && dir=$mnt/lib/modules; }
+        done
+    fi
+    # Two strobe variants share one address. Only the fitted one binds.
+    for m in mtk_battery_oc_throttling mtk_bp_thl mtk_low_battery_throttling mtk_pbm \
+             flashlight flashlights-aw36515 ocp81375; do
+        [ -n "$dir" ] && insmod "$dir/$m.ko" 2>/dev/null
+    done
+    [ -n "$mnt" ] && umount $mnt 2>/dev/null
+fi
+[ -e $node ] || exit 1
+# The torch class node sets the current as Android does. 1 is its low step.
+for level in /sys/class/*/*/torch_level; do
+    [ -e "$level" ] || continue
+    case "$1" in
+        on) echo 1 > "$level";;
+        off) echo 0 > "$level";;
+        *) exit 1;;
+    esac
+    exit
+done
+case "$1" in
+    on) echo "0 0 0 1" > $node;;
+    off) echo "0 0 0 0" > $node;;
+    *) exit 1;;
+esac

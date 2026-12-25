@@ -23,17 +23,34 @@ The packer needs the Python `lz4` package. It keeps the ROM's platform
 fragment and DTB, rejects ROMs that are not on kernel 6.12, rejects a Trustonic
 driver from another kernel, and requires authenticated ADB.
 
-To make a ZIP that can be shared, run:
+### Flashable ZIP
+
+`build.sh --recovery-only` also writes `OrangeFox-R12.0-S666LN-k6.12-*.zip`:
 
 ```bash
-python3 make_zip.py RAW-DO-NOT-FLASH-vendor_boot.img OrangeFox.zip
+python3 device/itel/S666LN/prepare_server.py
+bash device/itel/S666LN/build.sh --recovery-only
 ```
 
-The ZIP reads the installed `vendor_boot` of the active slot, replaces only its
-recovery fragment and adds the Trustonic driver of that ROM. It stops without
-writing on other devices, other kernels, or an unknown layout. After installing
-a ROM, reboot before flashing the ZIP so the active slot is the new one. A ROM
-update replaces OrangeFox, so flash the ZIP again afterwards.
+To make it from an existing raw image:
+
+```bash
+python3 make_zip.py RAW-DO-NOT-FLASH-vendor_boot.img prebuilt/mcDrvModule.ko OrangeFox.zip
+```
+
+The ZIP reads the `vendor_boot` of the slot that boots next, replaces only its
+recovery fragment and adds the Trustonic driver. It prefers the driver of the
+installed ROM. Otherwise it uses one with the same KMI (`android16-7`). It stops
+without writing on other devices, other kernels, or an unknown layout.
+
+`recovery/root/system/bin/rs4-fox` holds that logic for both the ZIP and
+"Flash current OrangeFox". `patch_source.py` points the menu and the reflash
+after a ROM install to it, because stock OrangeFox copies the whole
+`vendor_boot`, including the kernel modules of the other ROM. The running
+recovery is kept in `/dev/rs4-fox.lz4`.
+
+`prebuilt/mcDrvModule.ko` was built from the 6.12.119 kernel tree at
+https://github.com/Arsyz/android_kernel_itel_S666LN-6.12 (GPL-2.0).
 
 To compile and pack on a server, put both files in one directory:
 

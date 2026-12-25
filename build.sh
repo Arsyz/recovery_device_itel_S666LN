@@ -10,7 +10,9 @@ base=${1:-"$HOME/rs4-ofox-base.tar.gz"}
 [[ -f build/envsetup.sh && -f bootable/recovery/Android.mk && -f "$dt/BoardConfig.mk" ]] ||
     { echo "Run from the synced OrangeFox root"; exit 1; }
 if [[ "$base" == --recovery-only ]]; then
-    echo "RS4: building the recovery fragment with the committed DTB and fstab"
+    echo "RS4: building the flashable ZIP with the committed DTB, fstab and driver"
+    rs4_python=$(type -P python3)
+    "$rs4_python" -c 'import lz4.block' || { echo "Install python3-lz4 first"; exit 1; }
 elif [[ -d "$base" ]]; then
     # envsetup may prepend AOSP's Python, which lacks the user's lz4 module.
     rs4_python=$(type -P python3)
@@ -18,6 +20,8 @@ elif [[ -d "$base" ]]; then
 else
     python3 "$dt/pack.py" "$base"
 fi
+
+python3 "$dt/patch_source.py"
 
 # Export a pinned common tree without its X6837-specific setup hooks.
 if [[ ! -e "$common" ]]; then
@@ -85,7 +89,10 @@ avbtool=${ANDROID_HOST_OUT:-$PWD/out/host/linux-x86}/bin/avbtool
 [[ -x "$avbtool" ]] || avbtool=external/avb/avbtool.py
 if [[ "$base" == --recovery-only ]]; then
     echo "RS4: raw recovery input, do not flash: $out/vendor_boot.img"
-    sha256sum "$out/vendor_boot.img"
+    zip=$out/OrangeFox-R12.0-S666LN-k6.12-$(date +%Y%m%d-%H%M).zip
+    "$rs4_python" device/itel/S666LN/make_zip.py "$out/vendor_boot.img" \
+        device/itel/S666LN/prebuilt/mcDrvModule.ko "$zip"
+    echo "RS4: flash this ZIP from recovery: $zip"
 elif [[ -d "$base" ]]; then
     module=()
     [[ ! -f "$base/mcDrvModule.ko" ]] || module=(--module "$base/mcDrvModule.ko")

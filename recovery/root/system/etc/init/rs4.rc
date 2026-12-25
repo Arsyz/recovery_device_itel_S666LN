@@ -1,0 +1,11 @@
+# Keep a copy of the running OrangeFox so it can be put back after a ROM or
+# kernel install replaces vendor_boot.
+service rs4-fox-save /system/bin/rs4-fox save
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
+
+on property:init.svc.recovery=running
+    start rs4-fox-save

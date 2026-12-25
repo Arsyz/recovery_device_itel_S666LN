@@ -1,8 +1,17 @@
 #!/system/bin/sh
 # Install OrangeFox into the vendor_boot of the installed RS4 kernel 6.12 ROM.
 # Only the recovery fragment changes. The ROM modules and DTB are kept as is.
-OUTFD=$2
-ZIP=$3
+#
+# rs4-fox save      keep the running OrangeFox in memory (init, at start)
+# rs4-fox reflash   put that copy back into the slot that boots next
+# As a ZIP update-binary the arguments are: version, output fd, ZIP.
+SAVED=${RS4_SAVED:-/dev/rs4-fox.lz4}
+OUTFD=
+ZIP=
+case "$1" in
+    save|reflash) mode=$1;;
+    *) mode=zip; OUTFD=$2; ZIP=$3;;
+esac
 RECOVERY_SHA256=@RECOVERY@
 MAGISKBOOT_SHA256=@MAGISKBOOT@
 DEP=lib/modules/modules.dep
@@ -11,7 +20,7 @@ DRIVER=lib/modules/mcDrvModule.ko
 mounted=
 
 ui() {
-    if [ -e "/proc/self/fd/$OUTFD" ]; then
+    if [ -n "$OUTFD" ] && [ -e "/proc/self/fd/$OUTFD" ]; then
         echo "ui_print $1" >> "/proc/self/fd/$OUTFD"
         echo "ui_print" >> "/proc/self/fd/$OUTFD"
     else
@@ -33,7 +42,41 @@ fail() {
 }
 
 sum() { set -- $(sha256sum "$1"); echo "$1"; }
-vermagic() { grep -a -o 'vermagic=[^ ]*' "$1" | head -n 1; }
+vermagic() { grep -a -o 'vermagic=[^ ]*' "$1" 2>/dev/null | head -n 1; }
+# 6.12.119-android16-7-name -> android16-7
+kmi() { echo "$1" | grep -o 'android[0-9]*-[0-9]*' | head -n 1; }
+
+# Take driver.ko when it fits. An exact kernel match wins. A driver from another
+# build with the same KMI is kept as a fallback, since the kernel checks symbol
+# versions rather than the release name.
+try_driver() {
+    [ -s driver.new ] || { rm -f driver.new; return 1; }
+    magic=$(vermagic driver.new)
+    if [ "$magic" = "$kernel" ]; then
+        mv driver.new driver.ko
+        exact=1
+        return 0
+    fi
+    case "$magic" in
+        vermagic=6.12.*) [ -n "$(kmi "$magic")" ] && [ "$(kmi "$magic")" = "$(kmi "$kernel")" ] &&
+            [ ! -s driver.ko ] && mv driver.new driver.ko;;
+    esac
+    rm -f driver.new
+    return 1
+}
+
+if [ $mode = save ]; then
+    work=$(mktemp -d "${RS4_TMP:-/tmp}/rs4fox.XXXXXX") || exit 1
+    cd "$work" || exit 1
+    cat "${RS4_TARGET:-/dev/block/by-name/vendor_boot$(getprop ro.boot.slot_suffix)}" > old.img &&
+        ${RS4_MB:-/sbin/magiskboot} unpack -n old.img >/dev/null 2>&1 &&
+        [ -s vendor_ramdisk_recovery.cpio ] &&
+        cat vendor_ramdisk_recovery.cpio > "$SAVED.new" && mv "$SAVED.new" "$SAVED"
+    rc=$?
+    rm -f "$SAVED.new"
+    cleanup
+    exit $rc
+fi
 
 ui "OrangeFox 12.1 for itel RS4, kernel 6.12"
 work=$(mktemp -d "${RS4_TMP:-/tmp}/rs4fox.XXXXXX") || { work=; fail "No temporary folder"; }
@@ -46,16 +89,30 @@ done
 [ -n "$device" ] || fail "This is not an S666LN"
 slot=$(getprop ro.boot.slot_suffix)
 case "$slot" in _a|_b) ;; *) fail "Unknown slot";; esac
+current=$slot
+# After a ROM install the other slot boots next. That is the one to change.
+case "$(timeout 10 bootctl get-active-boot-slot 2>/dev/null)" in
+    0) slot=_a;;
+    1) slot=_b;;
+    *) [ $mode = zip ] || fail "Cannot read the next boot slot";;
+esac
 # RS4_TARGET lets the whole script run against a copy of the partition.
 target=${RS4_TARGET:-/dev/block/by-name/vendor_boot$slot}
 [ -e "$target" ] || fail "vendor_boot$slot not found"
 ui "Slot: $slot"
 
-unzip -o "$ZIP" magiskboot recovery.lz4 -d "$work" >/dev/null || fail "Cannot read the ZIP"
-[ "$(sum magiskboot)" = "$MAGISKBOOT_SHA256" ] || fail "Damaged ZIP"
-[ "$(sum recovery.lz4)" = "$RECOVERY_SHA256" ] || fail "Damaged ZIP"
-chmod 755 magiskboot
-mb=$work/magiskboot
+if [ $mode = zip ]; then
+    unzip -o "$ZIP" magiskboot recovery.lz4 mcDrvModule.ko -d "$work" >/dev/null || fail "Cannot read the ZIP"
+    [ "$(sum magiskboot)" = "$MAGISKBOOT_SHA256" ] || fail "Damaged ZIP"
+    [ "$(sum recovery.lz4)" = "$RECOVERY_SHA256" ] || fail "Damaged ZIP"
+    chmod 755 magiskboot
+    mb=$work/magiskboot
+else
+    [ -s "$SAVED" ] || fail "No saved copy of OrangeFox. Flash the OrangeFox ZIP"
+    cat "$SAVED" > recovery.lz4 || fail "No space"
+    mb=/sbin/magiskboot
+fi
+mb=${RS4_MB:-$mb}
 
 ui "Reading the installed vendor_boot"
 cat "$target" > old.img || fail "Cannot read vendor_boot"
@@ -77,29 +134,44 @@ case "$kernel" in vermagic=6.12.*) ;; *) fail "This ROM does not use kernel 6.12
 ui "ROM kernel: ${kernel#vermagic=}"
 
 "$mb" decompress recovery.lz4 recovery.cpio >/dev/null 2>&1 || fail "Cannot unpack OrangeFox"
+"$mb" cpio recovery.cpio "exists twres/ui.xml" >/dev/null 2>&1 || fail "The recovery to install is not OrangeFox"
+# A copy saved from an installed OrangeFox holds the module files of its old ROM.
+for f in $DRIVER $DEP $LOAD; do
+    if "$mb" cpio recovery.cpio "exists $f" >/dev/null 2>&1; then
+        [ $f = $DRIVER ] && "$mb" cpio recovery.cpio "extract $f saved.ko" >/dev/null 2>&1
+        "$mb" cpio recovery.cpio "rm $f" >/dev/null 2>&1 || fail "Cannot update OrangeFox"
+    fi
+done
 if "$mb" cpio platform.cpio "exists $DRIVER" >/dev/null 2>&1; then
     grep -q mcDrvModule load || fail "The ROM does not load its Trustonic driver"
 else
-    # Decryption needs the ROM's own Trustonic driver.
-    for f in /vendor_dlkm/lib/modules /vendor/lib/modules; do
-        [ -s driver.ko ] || cat $f/mcDrvModule.ko > driver.ko 2>/dev/null
-    done
-    if [ ! -s driver.ko ] && [ -e "/dev/block/mapper/vendor_dlkm$slot" ]; then
+    # Decryption needs a Trustonic driver for the kernel of this ROM.
+    exact=
+    if [ "$slot" = "$current" ]; then
+        for f in ${RS4_DLKM:-/vendor_dlkm/lib/modules /vendor/lib/modules}; do
+            [ -n "$exact" ] || { cat $f/mcDrvModule.ko > driver.new 2>/dev/null; try_driver; }
+        done
+    fi
+    if [ -z "$exact" ] && [ -e "/dev/block/mapper/vendor_dlkm$slot" ]; then
         mkdir dlkm
         for t in erofs ext4; do
             [ -n "$mounted" ] || { mount -t $t -o ro "/dev/block/mapper/vendor_dlkm$slot" dlkm 2>/dev/null && mounted=$work/dlkm; }
         done
-        cat dlkm/lib/modules/mcDrvModule.ko > driver.ko 2>/dev/null
+        cat dlkm/lib/modules/mcDrvModule.ko > driver.new 2>/dev/null
+        try_driver
     fi
-    if [ "$(vermagic driver.ko)" != "$kernel" ]; then
-        # An earlier OrangeFox install may still hold the matching driver.
-        rm -f driver.ko
+    if [ -z "$exact" ]; then
+        # The slot may already hold an OrangeFox with a matching driver.
         "$mb" decompress old/vendor_ramdisk_recovery.cpio oldrec.cpio >/dev/null 2>&1
-        "$mb" cpio oldrec.cpio "extract $DRIVER driver.ko" >/dev/null 2>&1
+        "$mb" cpio oldrec.cpio "extract $DRIVER driver.new" >/dev/null 2>&1
         rm -f oldrec.cpio
+        try_driver
     fi
-    [ -s driver.ko ] || fail "Trustonic driver not found in the ROM"
-    [ "$(vermagic driver.ko)" = "$kernel" ] || fail "Trustonic driver is from another kernel"
+    for f in saved.ko mcDrvModule.ko; do
+        [ -n "$exact" ] || { cat $f > driver.new 2>/dev/null; try_driver; }
+    done
+    [ -s driver.ko ] || fail "No Trustonic driver for this kernel"
+    [ -n "$exact" ] || ui "NOTE: using a Trustonic driver from another $(kmi "$kernel") build."
     echo "/lib/modules/mcDrvModule.ko:" >> dep
     echo "mcDrvModule.ko" >> load
     "$mb" cpio recovery.cpio "add 0644 $DRIVER driver.ko" "add 0644 $DEP dep" "add 0644 $LOAD load" >/dev/null 2>&1 || fail "Cannot add the Trustonic driver"
@@ -122,7 +194,9 @@ cd ..
 
 backup=${RS4_BACKUP:-/data/media/0/OrangeFox-backup}
 name=$backup/vendor_boot$slot-$(date +%Y%m%d-%H%M%S).img
-if { [ -n "$RS4_BACKUP" ] || grep -q ' /data ' /proc/mounts; } && mkdir -p "$backup" 2>/dev/null &&
+if [ $mode = reflash ]; then
+    : # The ROM or kernel ZIP that was just installed holds this vendor_boot.
+elif { [ -n "$RS4_BACKUP" ] || grep -q ' /data ' /proc/mounts; } && mkdir -p "$backup" 2>/dev/null &&
         cat old.img > "$name" 2>/dev/null && [ "$(sum "$name")" = "$(sum old.img)" ]; then
     ui "Backup: $name"
 else
@@ -145,5 +219,5 @@ if [ "$(sum "$target")" != "$want" ]; then
     [ "$(sum "$target")" = "$(sum old.img)" ] && fail "Old vendor_boot restored" || fail "Restore failed. Do not reboot, flash vendor_boot by fastboot"
 fi
 cleanup
-ui "Done. Reboot to recovery to open OrangeFox."
+ui "Done. OrangeFox is in slot $slot."
 exit 0
