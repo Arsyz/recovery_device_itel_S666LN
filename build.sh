@@ -5,7 +5,7 @@ set -eo pipefail
 dt=device/itel/S666LN
 common=device/transsion/mt6789-common
 rev=804853ae03f48e9446a7409552f02c7a3933a445
-mark=$rev-patchlevel
+mark=$rev-bsg
 base=${1:-"$HOME/rs4-ofox-base.tar.gz"}
 [[ -f build/envsetup.sh && -f bootable/recovery/Android.mk && -f "$dt/BoardConfig.mk" ]] ||
     { echo "Run from the synced OrangeFox root"; exit 1; }
@@ -39,6 +39,8 @@ if [[ ! -e "$common" ]]; then
     sed -i '/^ALLOW_MISSING_DEPENDENCIES/d' "$tmp/tree/BoardConfigCommon.mk"
     sed -i '/^\/dev\/block\/by-name\/tranfs/d' "$tmp/tree/recovery/root/system/etc/recovery.fstab"
     cp "$dt/prebuilt/fstab.mt6789" "$tmp/tree/recovery/root/first_stage_ramdisk/"
+    # Kernel 6.12 has no MediaTek UFS query ioctl, so switch the preloader over ufs-bsg.
+    cp "$dt/bootctrl/boot_region_control.cpp" "$tmp/tree/bootctrl/"
     echo "$mark" > "$tmp/tree/.rs4-base"
     mv -T "$tmp/tree" "$common"
     rm -rf -- "$rs4_tmp"

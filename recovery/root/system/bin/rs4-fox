@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Install OrangeFox into the vendor_boot of the installed RS4 kernel 6.12 ROM.
+# Install OrangeFox into the vendor_boot of the installed RS4 kernel 6.12 or 6.18 ROM.
 # Only the recovery fragment changes. The ROM modules and DTB are kept as is.
 #
 # rs4-fox save      keep the running OrangeFox in memory (init, at start)
@@ -78,7 +78,7 @@ if [ $mode = save ]; then
     exit $rc
 fi
 
-ui "OrangeFox 12.1 for itel RS4, kernel 6.12"
+ui "OrangeFox 12.1 for itel RS4"
 work=$(mktemp -d "${RS4_TMP:-/tmp}/rs4fox.XXXXXX") || { work=; fail "No temporary folder"; }
 cd "$work" || fail "No temporary folder"
 
@@ -130,7 +130,7 @@ cd ..
 "$mb" cpio platform.cpio "extract $DEP dep" "extract $LOAD load" "extract lib/modules/sc8548.ko sample.ko" >/dev/null 2>&1
 [ -s dep ] && [ -s load ] && [ -s sample.ko ] || fail "Unexpected ROM module layout"
 kernel=$(vermagic sample.ko)
-case "$kernel" in vermagic=6.12.*) ;; *) fail "This ROM does not use kernel 6.12";; esac
+case "$kernel" in vermagic=6.12.*|vermagic=6.18.*) ;; *) fail "This ROM does not use kernel 6.12 or 6.18";; esac
 ui "ROM kernel: ${kernel#vermagic=}"
 
 "$mb" decompress recovery.lz4 recovery.cpio >/dev/null 2>&1 || fail "Cannot unpack OrangeFox"
