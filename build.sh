@@ -91,7 +91,7 @@ avbtool=${ANDROID_HOST_OUT:-$PWD/out/host/linux-x86}/bin/avbtool
 [[ -x "$avbtool" ]] || avbtool=external/avb/avbtool.py
 if [[ "$base" == --recovery-only ]]; then
     echo "RS4: raw recovery input, do not flash: $out/vendor_boot.img"
-    zip=$out/OrangeFox-R12.0-S666LN-k6.12-$(date +%Y%m%d-%H%M).zip
+    zip=$out/OrangeFox-R12.0-S666LN-$(date +%Y%m%d-%H%M).zip
     "$rs4_python" device/itel/S666LN/make_zip.py "$out/vendor_boot.img" \
         device/itel/S666LN/prebuilt/mcDrvModule.ko "$zip"
     echo "RS4: flash this ZIP from recovery: $zip"

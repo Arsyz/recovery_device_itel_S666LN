@@ -106,12 +106,12 @@ jobs:
           cp "$FOX/out/error.log" "$HOME/result/" || true
           cp "$FOX/out/target/product/S666LN/vendor_boot.img" \
             "$HOME/result/RAW-DO-NOT-FLASH-vendor_boot.img" || true
-          cp "$FOX"/out/target/product/S666LN/OrangeFox-R12.0-S666LN-k6.12-*.zip "$HOME/result/" || true
+          cp "$FOX"/out/target/product/S666LN/OrangeFox-R12.0-S666LN-*.zip "$HOME/result/" || true
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OrangeFox-S666LN-k6.12
-          path: ~/result/OrangeFox-R12.0-S666LN-k6.12-*.zip
+          name: OrangeFox-S666LN
+          path: ~/result/OrangeFox-R12.0-S666LN-*.zip
           if-no-files-found: error
           retention-days: 30
 

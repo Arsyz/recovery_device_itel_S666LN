@@ -1,13 +1,48 @@
-"""Make a flashable OrangeFox ZIP that adapts to the installed RS4 kernel 6.12 ROM."""
+"""Make a flashable OrangeFox ZIP that adapts to the installed RS4 kernel 6.12 or 6.18 ROM."""
 import argparse
 from pathlib import Path
+import struct
 import zipfile
 
 from pack import check, parse
-from pack_evo import ADB_KEYS, digest, entries, unpack, vermagic
+from pack_evo import ADB_KEYS, compress, digest, entries, unpack, vermagic
 
 BINARY = "META-INF/com/google/android/update-binary"
 SCRIPT = "META-INF/com/google/android/updater-script"
+POLICY = "sepolicy"
+SUMS = "ramdisk-files.sha256sum"
+DENY_UNKNOWN, ALLOW_UNKNOWN = 2, 4
+
+
+def allow_unknown(policy):
+    """Allow permissions that the Android 12 policy does not define.
+
+    Kernel 6.18 checks system:firmware_load. The policy predates it, so the
+    kernel denied the touch firmware. SELinux stays enforcing.
+    """
+    magic, size = struct.unpack_from("<II", policy)
+    check(magic == 0xf97cff8c and policy[8:8+size] == b"SE Linux", "Unexpected SELinux policy")
+    config, = struct.unpack_from("<I", policy, 12+size)
+    config = config & ~DENY_UNKNOWN | ALLOW_UNKNOWN
+    return policy[:12+size] + struct.pack("<I", config) + policy[16+size:]
+
+
+def patch_policy(recovery):
+    archive = unpack(recovery)
+    files = {n: d for n, _, d in entries(archive)}
+    new = {POLICY: allow_unknown(files[POLICY])}
+    if SUMS in files:
+        old, now = (digest(x).encode() for x in (files[POLICY], new[POLICY]))
+        new[SUMS] = files[SUMS].replace(old, now)
+    raw = bytearray()
+    for name, header, data in entries(archive):
+        data = new.get(name, data)
+        check(int(header[54:62], 16) == len(data), "File size changed")
+        raw.extend(header + data + bytes(-len(data) % 4))
+    raw.extend(bytes(-len(raw) % 512))
+    packed = compress(raw)
+    check({n: d for n, _, d in entries(unpack(packed))} == {**files, **new}, "Recovery mismatch")
+    return packed
 
 
 def main():
@@ -18,7 +53,7 @@ def main():
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     check(not args.output.exists(), "Refusing to overwrite output")
-    recovery = parse(args.fox.read_bytes())[0][2]
+    recovery = patch_policy(parse(args.fox.read_bytes())[0][2])
     files = {n: d for n, _, d in entries(unpack(recovery))}
     check({"twres/ui.xml", "system/etc/fox.cfg", "init.tee.rc"} <= set(files),
           "Expected an OrangeFox recovery fragment")
