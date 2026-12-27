@@ -20,8 +20,21 @@ authorize one computer. That gives it root ADB in recovery, so do not publish
 an image packed with a personal key.
 
 The packer needs the Python `lz4` package. It keeps the ROM's platform
-fragment and DTB, rejects ROMs that are not on kernel 6.12, rejects a Trustonic
+fragment and DTB, rejects ROMs that are not on kernel 6.12 or 6.18, rejects a Trustonic
 driver from another kernel, and requires authenticated ADB.
+
+### Fastboot image for one ROM kernel
+
+The build also makes `OrangeFox-R12.0-S666LN-A17-6.18.70.img` for each
+`prebuilt/vendor_boot-A17-6.18.70.img`. Create that base from the ROM build:
+
+```bash
+python3 pack_evo.py --base vendor_boot.img prebuilt/vendor_boot-A17-6.18.70.img
+```
+
+The image holds the modules of that kernel, so it fits only ROMs with the same
+Android version and the same prebuilt kernel. Replace the base whenever the
+kernel or the ROM's `vendor_boot` files change. Use the ZIP for other ROMs.
 
 ### Flashable ZIP
 

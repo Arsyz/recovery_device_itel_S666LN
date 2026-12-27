@@ -95,6 +95,14 @@ if [[ "$base" == --recovery-only ]]; then
     "$rs4_python" device/itel/S666LN/make_zip.py "$out/vendor_boot.img" \
         device/itel/S666LN/prebuilt/mcDrvModule.ko "$zip"
     echo "RS4: flash this ZIP from recovery: $zip"
+    # One fastboot image per ROM base. Each fits only the kernel in its name.
+    for rom in device/itel/S666LN/prebuilt/vendor_boot-*.img; do
+        [[ -f "$rom" ]] || continue
+        name=${rom##*/vendor_boot-}
+        rm -f "$out/OrangeFox-R12.0-S666LN-$name"
+        "$rs4_python" device/itel/S666LN/pack_evo.py "$rom" "$out/vendor_boot.img" "$avbtool" \
+            "$out/OrangeFox-R12.0-S666LN-$name"
+    done
 elif [[ -d "$base" ]]; then
     module=()
     [[ ! -f "$base/mcDrvModule.ko" ]] || module=(--module "$base/mcDrvModule.ko")

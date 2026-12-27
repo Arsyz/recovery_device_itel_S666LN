@@ -107,12 +107,21 @@ jobs:
           cp "$FOX/out/target/product/S666LN/vendor_boot.img" \
             "$HOME/result/RAW-DO-NOT-FLASH-vendor_boot.img" || true
           cp "$FOX"/out/target/product/S666LN/OrangeFox-R12.0-S666LN-*.zip "$HOME/result/" || true
+          cp "$FOX"/out/target/product/S666LN/OrangeFox-R12.0-S666LN-*.img "$HOME/result/" || true
 
       - uses: actions/upload-artifact@v4
         with:
           name: OrangeFox-S666LN
           path: ~/result/OrangeFox-R12.0-S666LN-*.zip
           if-no-files-found: error
+          retention-days: 30
+
+      # Only there when prebuilt/ holds a ROM base. Flash by fastboot.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OrangeFox-S666LN-img
+          path: ~/result/OrangeFox-R12.0-S666LN-*.img
+          if-no-files-found: ignore
           retention-days: 30
 
       - uses: actions/upload-artifact@v4
