@@ -44,8 +44,8 @@ installed ROM. Otherwise it uses one with the same KMI (`android16-7`). It stops
 without writing on other devices, other kernels, or an unknown layout.
 
 Kernel 6.18 ROMs must list `mcDrvModule.ko` in `vendor_boot.modules.load.recovery`.
-6.18 has no module versioning, so the driver has to come from the same kernel
-build. `make_zip.py` also lets the recovery SELinux policy accept permissions it
+Then OrangeFox always uses the driver built with the ROM's kernel.
+`make_zip.py` also lets the recovery SELinux policy accept permissions it
 does not define. Without that, kernel 6.18 cannot load the touch firmware.
 
 `recovery/root/system/bin/rs4-fox` holds that logic for both the ZIP and
