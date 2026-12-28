@@ -93,7 +93,7 @@ Run in a fresh shell after syncing OrangeFox 12.1, with the original
 
 ```bash
 cd ~/ofox
-git clone --depth=1 -b fox_12.1 https://github.com/Arsyz/device_itel_S666LN.git device/itel/S666LN
+git clone --depth=1 -b fox_12.1 https://github.com/Arsyz/recovery_device_itel_S666LN.git device/itel/S666LN
 set -o pipefail
 bash device/itel/S666LN/build.sh 2>&1 | tee ~/build-ofox.log
 ```
